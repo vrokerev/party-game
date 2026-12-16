@@ -612,4 +612,11 @@ button {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px;
+  margin-bottom: 14px;
+}
+
+.mode-choice-row .pill-btn {
+  padding: 10px 14px;
+  font-size: 14px;
+  box-shadow: none;
 }
