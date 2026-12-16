@@ -490,3 +490,126 @@ button {
   margin-top: auto;
   padding-top: 12px;
 }
+
+/* Direct play & in-game switcher (Spotify-like playlist) */
+.mini-toggle.play-direct {
+  background: var(--primary);
+  color: var(--white);
+  border-color: var(--ink);
+}
+
+.mini-toggle:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.mode-pill-btn {
+  cursor: pointer;
+  border: var(--border-w) solid var(--ink);
+  font-weight: 700;
+}
+
+.switcher-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(34, 25, 53, 0.6);
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  z-index: 50;
+  padding: 12px;
+}
+
+.switcher-sheet {
+  width: 100%;
+  max-width: 456px;
+  max-height: 80vh;
+  background: var(--cream);
+  border: var(--card-border-w) solid var(--ink);
+  border-radius: 22px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+
+.switcher-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.switcher-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.switcher-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.mini-pill-btn {
+  background: var(--quaternary);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-weight: 700;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.mini-pill-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.switcher-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  max-height: 55vh;
+  padding-right: 4px;
+}
+
+.switcher-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--white);
+  border: 2px solid var(--ink);
+  border-radius: 14px;
+  padding: 8px 10px;
+}
+
+.switcher-row-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.switcher-row-name {
+  font-weight: 700;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.switcher-row-meta {
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+.mode-choice-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}

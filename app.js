@@ -7,10 +7,12 @@
     screen: 'players', // players | collections | packDetail | newCard | newPack | setup | play
     players: [],
     packs: [],
+    useNames: true,
     activePackId: null,
-    gameMode: 'normal', // normal | break
-    normalGameState: null,
-    breakGameState: null,
+    playMode: 'random', // random | single
+    singlePackId: null,
+    seenCardIds: new Set(),
+    showGameSwitcher: false,
     deck: [],
     currentCard: null,
     currentText: '',
@@ -140,6 +142,18 @@
         JSON.stringify({
           players: state.players,
           packs: state.packs,
+          useNames: state.useNames,
+          screen: state.screen,
+          activePackId: state.activePackId,
+          playMode: state.playMode,
+          singlePackId: state.singlePackId,
+          seenCardIds: Array.from(state.seenCardIds),
+          deck: state.deck,
+          currentCard: state.currentCard,
+          currentText: state.currentText,
+          currentNames: state.currentNames,
+          activeRule: state.activeRule,
+          drawsSinceRuleActivated: state.drawsSinceRuleActivated,
         })
       );
     } catch (_) {
@@ -156,6 +170,20 @@
         if (parsed && Array.isArray(parsed.packs) && parsed.packs.length > 0) {
           state.players = Array.isArray(parsed.players) ? parsed.players : [];
           state.packs = parsed.packs;
+          if (typeof parsed.useNames === 'boolean') state.useNames = parsed.useNames;
+          if (parsed.screen) state.screen = parsed.screen;
+          if (parsed.activePackId !== undefined) state.activePackId = parsed.activePackId;
+          if (parsed.playMode) state.playMode = parsed.playMode;
+          if (parsed.singlePackId !== undefined) state.singlePackId = parsed.singlePackId;
+          if (Array.isArray(parsed.seenCardIds)) state.seenCardIds = new Set(parsed.seenCardIds);
+          if (Array.isArray(parsed.deck)) state.deck = parsed.deck;
+          if (parsed.currentCard !== undefined) state.currentCard = parsed.currentCard;
+          if (typeof parsed.currentText === 'string') state.currentText = parsed.currentText;
+          if (Array.isArray(parsed.currentNames)) state.currentNames = parsed.currentNames;
+          if (parsed.activeRule !== undefined) state.activeRule = parsed.activeRule;
+          if (typeof parsed.drawsSinceRuleActivated === 'number') {
+            state.drawsSinceRuleActivated = parsed.drawsSinceRuleActivated;
+          }
           loaded = true;
         }
       }
@@ -177,16 +205,25 @@
     return state.packs.find((p) => p.id === id) || null;
   }
 
-  function buildDeck(mode, { previousPackId = null, excludeRulePackId = null } = {}) {
-    const useBreak = mode === 'break';
+  function buildDeck({ previousPackId = null, excludeRulePackId = null } = {}) {
     const bag = [];
+    const targetPacks =
+      state.playMode === 'single'
+        ? state.packs.filter((p) => p.id === state.singlePackId)
+        : state.packs.filter((p) => p.selected);
 
-    for (const pack of state.packs) {
-      const isSelected = useBreak ? pack.breakSelected : pack.selected && !pack.breakSelected;
-      if (!isSelected) continue;
+    for (const pack of targetPacks) {
       if (excludeRulePackId && pack.id === excludeRulePackId) continue;
-      const activeCards = pack.cards.filter((c) => c.active && !c.isRuleCancellation);
-      if (activeCards.length === 0) continue;
+      let activeCards = pack.cards.filter(
+        (c) => c.active && !c.isRuleCancellation && !state.seenCardIds.has(c.id)
+      );
+      if (activeCards.length === 0) {
+        // If all cards in this pack were seen, allow repeating them
+        const allActive = pack.cards.filter((c) => c.active && !c.isRuleCancellation);
+        if (allActive.length === 0) continue;
+        allActive.forEach((c) => state.seenCardIds.delete(c.id));
+        activeCards = allActive;
+      }
       bag.push({
         id: pack.id,
         cards: activeCards.map((c) => ({
@@ -306,7 +343,7 @@
     let next = null;
     while (true) {
       if (workingDeck.length === 0) {
-        workingDeck = buildDeck(mode, { previousPackId, excludeRulePackId: rule ? rule.packId : null });
+        workingDeck = buildDeck({ previousPackId, excludeRulePackId: rule ? rule.packId : null });
       }
       if (workingDeck.length === 0) {
         next = null;
@@ -357,17 +394,20 @@
     state.drawsSinceRuleActivated = snap.drawsSinceRuleActivated;
   }
 
-  function startGame() {
+  function startGame(playMode = 'random', packId = null) {
+    state.playMode = playMode;
+    state.singlePackId = playMode === 'single' ? packId : null;
+    state.showGameSwitcher = false;
+    state.seenCardIds = new Set();
+
     const res = pullNextCard({ mode: 'normal', deck: [], activeRule: null, drawsSinceActivated: 0 });
     if (!res.card) {
-      alert('No hay cartas activas en las colecciones seleccionadas.');
+      alert('No hay cartas activas en la selección.');
       return;
     }
+    if (res.card.cardId) state.seenCardIds.add(res.card.cardId);
     const resolved = resolveCard(res.card);
     state.screen = 'play';
-    state.gameMode = 'normal';
-    state.normalGameState = null;
-    state.breakGameState = null;
     state.deck = res.deck;
     state.activeRule = res.activeRule;
     state.drawsSinceRuleActivated = res.drawsSinceActivated;
@@ -377,9 +417,20 @@
     render();
   }
 
+  function switchGameInProgress(playMode, packId = null) {
+    state.playMode = playMode;
+    state.singlePackId = playMode === 'single' ? packId : null;
+    state.showGameSwitcher = false;
+    state.deck = buildDeck({
+      previousPackId: state.currentCard ? state.currentCard.packId : null,
+      excludeRulePackId: state.activeRule ? state.activeRule.packId : null,
+    });
+    nextCard();
+  }
+
   function nextCard() {
     const res = pullNextCard({
-      mode: state.gameMode,
+      mode: 'normal',
       deck: state.deck,
       activeRule: state.activeRule,
       drawsSinceActivated: state.drawsSinceRuleActivated,
@@ -390,6 +441,7 @@
       render();
       return;
     }
+    if (res.card.cardId) state.seenCardIds.add(res.card.cardId);
     const resolved = resolveCard(res.card);
     state.deck = res.deck;
     state.activeRule = res.activeRule;
@@ -398,50 +450,6 @@
     state.currentText = resolved.text;
     state.currentNames = resolved.names;
     render();
-  }
-
-  function toggleBreakMode() {
-    if (state.gameMode === 'break') {
-      if (state.normalGameState) {
-        const breakSnap = captureSnapshot();
-        applySnapshot(state.normalGameState, 'normal');
-        state.breakGameState = breakSnap;
-        render();
-        return;
-      }
-      const res = pullNextCard({ mode: 'normal', deck: [], activeRule: null, drawsSinceActivated: 0 });
-      if (!res.card) return;
-      const resolved = resolveCard(res.card);
-      state.gameMode = 'normal';
-      state.deck = res.deck;
-      state.activeRule = res.activeRule;
-      state.drawsSinceRuleActivated = res.drawsSinceActivated;
-      state.currentCard = res.card;
-      state.currentText = resolved.text;
-      state.currentNames = resolved.names;
-      render();
-    } else {
-      if (state.breakGameState) {
-        const normalSnap = captureSnapshot();
-        applySnapshot(state.breakGameState, 'break');
-        state.normalGameState = normalSnap;
-        render();
-        return;
-      }
-      const res = pullNextCard({ mode: 'break', deck: [], activeRule: null, drawsSinceActivated: 0 });
-      if (!res.card) return;
-      const resolved = resolveCard(res.card);
-      state.normalGameState = captureSnapshot();
-      state.breakGameState = null;
-      state.gameMode = 'break';
-      state.deck = res.deck;
-      state.activeRule = res.activeRule;
-      state.drawsSinceRuleActivated = res.drawsSinceActivated;
-      state.currentCard = res.card;
-      state.currentText = resolved.text;
-      state.currentNames = resolved.names;
-      render();
-    }
   }
 
   function esc(str) {
@@ -453,6 +461,7 @@
   }
 
   function render() {
+    persist();
     const app = document.getElementById('app');
     if (state.screen === 'players') return renderPlayers(app);
     if (state.screen === 'collections') return renderCollections(app);
@@ -467,45 +476,65 @@
     app.innerHTML = `
       <div class="screen anim-slide">
         <div class="players-title">
-          <h1>¿Quién juega?</h1>
-          <p>Agrega los nombres de los jugadores</p>
+          <h1>¿Cómo quieren jugar?</h1>
+          <p>Elige si usarán nombres o prefieren jugar sin nombres</p>
         </div>
-        <form id="add-player-form" class="add-row">
-          <input id="player-input" class="input-box" type="text" placeholder="Nombre del jugador..." autocomplete="off" />
-          <button type="submit" class="pill-btn secondary no-shadow">+ Agregar</button>
-        </form>
-        <div class="player-chips">
-          ${
-            state.players.length === 0
-              ? `<div class="empty-dashed">Aún no hay jugadores.<br/>Puedes jugar también sin agregar nombres.</div>`
-              : state.players
-                  .map(
-                    (p) => `
-                <div class="player-chip anim-pop">
-                  <span>${esc(p.name)}</span>
-                  <button type="button" data-remove-player="${esc(p.id)}">✕</button>
-                </div>`
-                  )
-                  .join('')
-          }
+        <div class="mode-choice-row">
+          <button type="button" id="mode-with-names" class="pill-btn ${state.useNames ? '' : 'tertiary no-shadow'}">Con nombres</button>
+          <button type="button" id="mode-without-names" class="pill-btn ${!state.useNames ? '' : 'tertiary no-shadow'}">Sin nombres</button>
         </div>
+        ${
+          state.useNames
+            ? `
+          <form id="add-player-form" class="add-row">
+            <input id="player-input" class="input-box" type="text" placeholder="Nombre del jugador..." autocomplete="off" />
+            <button type="submit" class="pill-btn secondary no-shadow">+ Agregar</button>
+          </form>
+          <div class="player-chips">
+            ${
+              state.players.length === 0
+                ? `<div class="empty-dashed">Aún no hay jugadores.<br/>Agrega nombres para personalizar las cartas.</div>`
+                : state.players
+                    .map(
+                      (p) => `
+                  <div class="player-chip anim-pop">
+                    <span>${esc(p.name)}</span>
+                    <button type="button" data-remove-player="${esc(p.id)}">✕</button>
+                  </div>`
+                    )
+                    .join('')
+            }
+          </div>
+        `
+            : `<div class="empty-dashed" style="margin-top:16px;">Se jugará sin nombres.<br/>Puedes cambiar esto cuando quieras.</div>`
+        }
         <div class="sticky-bottom">
           <button id="go-collections" class="pill-btn">Continuar →</button>
         </div>
       </div>
     `;
 
+    document.getElementById('mode-with-names').addEventListener('click', () => {
+      state.useNames = true;
+      render();
+    });
+    document.getElementById('mode-without-names').addEventListener('click', () => {
+      state.useNames = false;
+      render();
+    });
+
     const form = document.getElementById('add-player-form');
     const input = document.getElementById('player-input');
-    form.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const name = input.value.trim();
-      if (!name) return;
-      state.players.push({ id: uid('pl'), name });
-      persist();
-      render();
-      document.getElementById('player-input')?.focus();
-    });
+    if (form && input) {
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const name = input.value.trim();
+        if (!name) return;
+        state.players.push({ id: uid('pl'), name });
+        render();
+        document.getElementById('player-input')?.focus();
+      });
+    }
 
     app.querySelectorAll('[data-remove-player]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -538,18 +567,17 @@
           <div class="pack-meta">${activeCount} cartas activas</div>
         </div>
         <div class="pack-actions">
-          <button type="button" class="mini-toggle ${pack.selected ? 'active' : ''}" data-toggle-pack="${esc(pack.id)}" title="Activa">✓</button>
-          <button type="button" class="mini-toggle ${pack.breakSelected ? 'break-active' : ''}" data-toggle-break="${esc(pack.id)}" title="Modo Break">☕</button>
+          <button type="button" class="mini-toggle play-direct" data-play-pack="${esc(pack.id)}" title="Jugar este juego" ${activeCount === 0 ? 'disabled' : ''}>▶</button>
+          <button type="button" class="mini-toggle ${pack.selected ? 'active' : ''}" data-toggle-pack="${esc(pack.id)}" title="Incluir en Aleatorio">✓</button>
         </div>
       </div>
     `;
   }
 
   function renderCollections(app) {
-    const normalActive = state.packs.filter((p) => p.selected && !p.breakSelected);
-    const breakPacks = state.packs.filter((p) => p.breakSelected);
-    const inactivePacks = state.packs.filter((p) => !p.selected && !p.breakSelected);
-    const canPlay = state.packs.some((p) => p.selected && !p.breakSelected && p.cards.some((c) => c.active && !c.isRuleCancellation));
+    const randomPacks = state.packs.filter((p) => p.selected);
+    const otherPacks = state.packs.filter((p) => !p.selected);
+    const canPlayRandom = randomPacks.some((p) => p.cards.some((c) => c.active && !c.isRuleCancellation));
 
     app.innerHTML = `
       <div class="screen anim-slide">
@@ -559,12 +587,11 @@
           <button id="go-new-pack" class="round-btn" title="Nueva colección">+</button>
         </div>
 
-        ${normalActive.length ? `<div class="section-label">Activas (${normalActive.length})</div><div class="pack-list">${normalActive.map((p, i) => renderPackCard(p, i)).join('')}</div>` : ''}
-        ${breakPacks.length ? `<div class="section-label">Modo Break ☕ (${breakPacks.length})</div><div class="pack-list">${breakPacks.map((p, i) => renderPackCard(p, i)).join('')}</div>` : ''}
-        ${inactivePacks.length ? `<div class="section-label">Inactivas (${inactivePacks.length})</div><div class="pack-list">${inactivePacks.map((p, i) => renderPackCard(p, i)).join('')}</div>` : ''}
+        ${randomPacks.length ? `<div class="section-label">En Aleatorio 🎲 (${randomPacks.length})</div><div class="pack-list">${randomPacks.map((p, i) => renderPackCard(p, i)).join('')}</div>` : ''}
+        ${otherPacks.length ? `<div class="section-label">Otros juegos (${otherPacks.length})</div><div class="pack-list">${otherPacks.map((p, i) => renderPackCard(p, i)).join('')}</div>` : ''}
 
         <div class="sticky-bottom">
-          <button id="go-setup" class="pill-btn" ${canPlay ? '' : 'disabled'}>Jugar ahora 🎴</button>
+          <button id="go-random" class="pill-btn" ${canPlayRandom ? '' : 'disabled'}>Jugar Aleatorio 🎲</button>
         </div>
       </div>
     `;
@@ -578,10 +605,9 @@
       state.screen = 'newPack';
       render();
     });
-    document.getElementById('go-setup').addEventListener('click', () => {
-      if (!canPlay) return;
-      state.screen = 'setup';
-      render();
+    document.getElementById('go-random').addEventListener('click', () => {
+      if (!canPlayRandom) return;
+      startGame('random');
     });
 
     app.querySelectorAll('[data-open-pack]').forEach((el) => {
@@ -591,20 +617,17 @@
         render();
       });
     });
+    app.querySelectorAll('[data-play-pack]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-play-pack');
+        startGame('single', id);
+      });
+    });
     app.querySelectorAll('[data-toggle-pack]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = btn.getAttribute('data-toggle-pack');
         const p = findPack(id);
         if (p) p.selected = !p.selected;
-        persist();
-        render();
-      });
-    });
-    app.querySelectorAll('[data-toggle-break]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = btn.getAttribute('data-toggle-break');
-        const p = findPack(id);
-        if (p) p.breakSelected = !p.breakSelected;
         persist();
         render();
       });
@@ -857,16 +880,22 @@
   }
 
   function renderPlay(app) {
-    const isBreak = state.gameMode === 'break';
     const isProbable = state.currentCard && state.currentCard.mode === 'probable';
-    const bg = isBreak ? 'var(--break-bg)' : isProbable ? 'var(--probable-bg)' : 'var(--normal-bg)';
-    const hasBreak = state.packs.some((p) => p.breakSelected && p.cards.some((c) => c.active));
+    const bg = isProbable ? 'var(--probable-bg)' : 'var(--normal-bg)';
+    const activeSinglePack = state.playMode === 'single' ? findPack(state.singlePackId) : null;
+    const modeLabel =
+      state.playMode === 'random'
+        ? '🎲 Aleatorio'
+        : `🎯 ${activeSinglePack ? activeSinglePack.name : 'Juego'}`;
+    const canPlayRandom = state.packs.some(
+      (p) => p.selected && p.cards.some((c) => c.active && !c.isRuleCancellation)
+    );
 
     app.innerHTML = `
       <div class="play-screen" style="background:${bg};">
         <div class="play-topbar">
           <button id="end-game" class="round-btn" title="Salir">✕</button>
-          <div class="mode-pill">${isBreak ? '☕ Modo Break' : '🔥 Partida Normal'}</div>
+          <button id="open-switcher-pill" class="mode-pill mode-pill-btn">${esc(modeLabel)}</button>
           ${state.activeRule ? `<div class="mode-pill" style="background:var(--quaternary);">📜 Regla activa</div>` : '<div></div>'}
         </div>
 
@@ -882,24 +911,103 @@
 
         <div class="play-actions">
           <button id="next-card" class="pill-btn">Siguiente carta →</button>
-          ${
-            hasBreak
-              ? `<button id="toggle-break" class="pill-btn ${isBreak ? 'secondary' : 'tertiary'} no-shadow">
-                  ${isBreak ? 'Volver a partida normal' : 'Ir a Modo Break ☕'}
-                </button>`
-              : ''
-          }
+          <button id="open-switcher" class="pill-btn tertiary no-shadow">Cambiar juego / Playlist 🎵</button>
         </div>
+
+        ${
+          state.showGameSwitcher
+            ? `
+          <div id="switcher-backdrop" class="switcher-backdrop">
+            <div class="switcher-sheet anim-pop">
+              <div class="switcher-header">
+                <h3>Cambiar juego</h3>
+                <button id="close-switcher" class="round-btn">✕</button>
+              </div>
+
+              <div class="switcher-section">
+                <div class="switcher-section-head">
+                  <span>Playlist Aleatorio 🎲</span>
+                  <button id="switch-to-random" class="mini-pill-btn" ${canPlayRandom ? '' : 'disabled'}>
+                    ${state.playMode === 'random' ? 'Activo ✓' : 'Activar 🎲'}
+                  </button>
+                </div>
+                <div class="switcher-list">
+                  ${state.packs
+                    .map((p) => {
+                      const count = p.cards.filter((c) => c.active && !c.isRuleCancellation).length;
+                      return `
+                      <div class="switcher-row">
+                        <button type="button" class="mini-toggle ${p.selected ? 'active' : ''}" data-sw-toggle="${esc(p.id)}" title="Incluir en Aleatorio">✓</button>
+                        <div class="switcher-row-info">
+                          <div class="switcher-row-name">${esc(p.name)}</div>
+                          <div class="switcher-row-meta">${count} cartas</div>
+                        </div>
+                        <button type="button" class="mini-toggle play-direct" data-sw-play="${esc(p.id)}" title="Jugar solo este" ${count === 0 ? 'disabled' : ''}>▶</button>
+                      </div>
+                    `;
+                    })
+                    .join('')}
+                </div>
+              </div>
+            </div>
+          </div>
+        `
+            : ''
+        }
       </div>
     `;
 
     document.getElementById('end-game').addEventListener('click', () => {
+      state.showGameSwitcher = false;
       state.screen = 'collections';
       render();
     });
     document.getElementById('next-card').addEventListener('click', nextCard);
-    const breakBtn = document.getElementById('toggle-break');
-    if (breakBtn) breakBtn.addEventListener('click', toggleBreakMode);
+
+    const openSwitcher = () => {
+      state.showGameSwitcher = true;
+      render();
+    };
+    document.getElementById('open-switcher').addEventListener('click', openSwitcher);
+    document.getElementById('open-switcher-pill').addEventListener('click', openSwitcher);
+
+    if (state.showGameSwitcher) {
+      document.getElementById('close-switcher').addEventListener('click', () => {
+        state.showGameSwitcher = false;
+        render();
+      });
+      document.getElementById('switcher-backdrop').addEventListener('click', (e) => {
+        if (e.target.id === 'switcher-backdrop') {
+          state.showGameSwitcher = false;
+          render();
+        }
+      });
+      document.getElementById('switch-to-random').addEventListener('click', () => {
+        if (!canPlayRandom) return;
+        switchGameInProgress('random');
+      });
+      app.querySelectorAll('[data-sw-toggle]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-sw-toggle');
+          const p = findPack(id);
+          if (p) p.selected = !p.selected;
+          persist();
+          if (state.playMode === 'random') {
+            state.deck = buildDeck({
+              previousPackId: state.currentCard ? state.currentCard.packId : null,
+              excludeRulePackId: state.activeRule ? state.activeRule.packId : null,
+            });
+          }
+          render();
+        });
+      });
+      app.querySelectorAll('[data-sw-play]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-sw-play');
+          switchGameInProgress('single', id);
+        });
+      });
+    }
   }
 
   bootstrap();
